@@ -60,8 +60,12 @@ const els = {
 // sheet's text area (page size minus margins). Window size is irrelevant.
 const host = { container: els.measure };
 
-// Keep in sync with --spread-gap in style.css.
-const SPREAD_GAP = 18;
+// Keep in sync with --spread-gap in style.css: the two sheets meet at the
+// spine, like a real open book.
+const SPREAD_GAP = 0;
+// Keep in sync with --cover-pad in style.css: the cover border that shows
+// around the pages of a spread.
+const COVER_PAD = 7;
 // Keep in sync with --desk-pad in style.css: the desk margin the spread must
 // clear, on each side.
 const DESK_PAD = 28;
@@ -188,13 +192,17 @@ function renderSpread(): void {
     const sheets = ordered.map((p) => {
         const sheet = document.createElement("div");
         sheet.className = "sheet";
+        // Which edge of this sheet is the spine. The left sheet of a spread
+        // has its spine on the right, and vice versa; a single sheet has no
+        // spine and keeps its page number centered.
         const columns = document.createElement("div");
         columns.className = "columns";
         columns.appendChild(buildPageElement(p, headings));
         sheet.appendChild(columns);
 
-        // Printed page number, like a real book: bottom center, in the
-        // sheet's bottom margin band.
+        // Printed page number, like a real book: in the sheet's bottom
+        // margin band, on the outer edge of a spread (centered when a single
+        // sheet is shown - the CSS moves it).
         const num = document.createElement("div");
         num.className = "page-number";
         num.textContent = String(p.number);
@@ -202,9 +210,19 @@ function renderSpread(): void {
 
         return sheet;
     });
+    if (ordered.length === 2) {
+        sheets[0].classList.add("spine-right");
+        sheets[1].classList.add("spine-left");
+    }
     const row = document.createElement("div");
     row.className = "sheets";
     row.append(...sheets);
+    if (ordered.length === 2) {
+        // The crease down the middle of an open book.
+        const spine = document.createElement("div");
+        spine.className = "spine";
+        row.appendChild(spine);
+    }
     els.spread.replaceChildren(row);
 
     // Fit the spread inside the viewport, keeping at least the desk padding
@@ -212,8 +230,9 @@ function renderSpread(): void {
     // always fits and centers cleanly; the sheet row is centered inside it
     // with absolute positioning and scaled about its center.
     const avail = availArea();
-    const neededW = pages.length * settings.pageWidth + (pages.length - 1) * SPREAD_GAP;
-    const neededH = settings.pageHeight;
+    const neededW = pages.length * settings.pageWidth
+        + (pages.length - 1) * SPREAD_GAP + 2 * COVER_PAD;
+    const neededH = settings.pageHeight + 2 * COVER_PAD;
     const scale = Math.min(
         1,
         (avail.w - 2 * DESK_PAD) / neededW,
