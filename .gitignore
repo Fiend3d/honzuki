@@ -13,3 +13,5 @@ build/android/gen/honzuki.exe
 honzuki.exe
 dicts/*
 !dicts/README.md
+frontend/test-dist
+frontend/test/*.png
