@@ -454,7 +454,13 @@ function targetIndex(): number { return turnTarget ?? current; }
 /** Stop an in-flight flip and land on the spread it was heading to. The
  *  handlers are released before cancelling: cancel() fires oncancel
  *  asynchronously, and a stale oncancel would otherwise clobber whatever turn
- *  starts next. */
+ *  starts next.
+ *
+ *  The settled spread is re-rendered here, not just in the callers: a rapid
+ *  turn can land `current` on the same page the next press is already at,
+ *  and that press returns early - without a render here the cancelled leaf
+ *  would stay frozen mid-flip over the stale pages. renderSpread's own
+ *  settleTurn call is a no-op by then (turnAnim is already cleared). */
 function settleTurn(): void {
     if (!turnAnim) return;
     const anim = turnAnim;
@@ -464,6 +470,7 @@ function settleTurn(): void {
     anim.cancel();
     if (turnTarget !== null) current = turnTarget;
     turnTarget = null;
+    renderSpread();
 }
 
 // Order a spread's pages for display: vertical books read right-to-left, so
