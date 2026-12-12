@@ -104,6 +104,79 @@ body {
         0 10px 28px rgba(40, 30, 20, 0.30);
 }
 
+/* ------------------------------------------------------- page turn --- */
+
+/* While a leaf is flipping, the row becomes a 3D stage: perspective lets the
+   leaf's rotateY read as depth instead of a flat squash. */
+.sheets.turning {
+    perspective: 2200px;
+}
+
+/* The leaf being turned. It overlays the right-hand sheet slot and rotates
+   about its left edge (the spine). */
+.leaf {
+    position: absolute;
+    transform-style: preserve-3d;
+    transform-origin: left center;
+    z-index: 5;
+    pointer-events: none;
+    will-change: transform;
+}
+
+/* Each side of the leaf. Only the face pointing at the viewer is painted.
+   No overflow/box-shadow here: an overflow clip on a 3D face can disable
+   backface culling in some engines, letting the far side show through. */
+.leaf-face {
+    position: absolute;
+    inset: 0;
+    background: var(--paper);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+}
+
+/* The reverse side is pre-rotated so it faces out once the leaf has turned. */
+.leaf-face.back {
+    transform: rotateY(180deg);
+}
+
+/* Gutter shading on the leaf's spine edge, matching the settled sheets, so
+   the binding shadow does not appear only after the flip. The front face's
+   spine edge is its left; the back face's is its right. */
+.leaf-face::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 8%;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.leaf-face.front::before {
+    left: 0;
+    background: linear-gradient(to right,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+.leaf-face.back::before {
+    right: 0;
+    background: linear-gradient(to left,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+/* A soft shadow the leaf casts as it lifts, drawn on the base underneath. */
+.leaf-face::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(to left, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
+.leaf-face.back::after {
+    background: linear-gradient(to right, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
 /* One page sheet. Fixed size regardless of the window. */
 .sheet {
     position: relative;

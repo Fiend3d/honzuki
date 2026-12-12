@@ -1,0 +1,741 @@
+/* honzuki — vertical Japanese reader
+   ------------------------------------------------------------------
+   The reading model: a page is a fixed sheet, sized in the settings, not by
+   the window. Inside a sheet, CSS lays text out in vertical columns that fill
+   top-to-bottom and advance right-to-left, exactly like a Japanese book.
+   Pagination measures the sheet's text box once per settings change. The
+   window shows one sheet, or two side by side meeting at a spine (a spread)
+   when it is wide enough, scaled down if it is smaller than the sheet. The
+   spread wears a cover board and a crease, so it reads as one open book.
+*/
+
+:root {
+    /* Page colours: washi paper and ink, not pure white and black. */
+    --paper: #faf7f0;
+    --paper-edge: #efe9dd;
+    --desk: #e7e0d3;
+    --ink: #2b2622;
+    --ink-soft: #6b6257;
+    --pitch-line: #b0652f;
+    --rule: #d9d1c4;
+
+    /* Reading metrics, driven by settings.ts. */
+    --font-size: 20px;
+    --line-height: 1.9;
+    --letter-spacing: 0.03em;
+    --margin: 40px;
+
+    /* Fixed page sheet size, driven by settings.ts. */
+    --page-w: 560px;
+    --page-h: 820px;
+
+    /* Gap between the two sheets of a spread: zero - an open book's pages
+       meet at the spine. */
+    --spread-gap: 0px;
+
+    /* The cover shows as a thin border around the pages of a spread. */
+    --cover-pad: 7px;
+    --cover: linear-gradient(160deg, #6a543f, #52402e);
+
+    /* Minimum desk margin around the sheets. */
+    --desk-pad: 28px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+
+body {
+    background: radial-gradient(ellipse at 50% 40%, #ede6d9 0%, var(--desk) 55%, #d9d0bd 100%);
+    color: var(--ink);
+    font-family: "Noto Serif JP", "YuMincho", "Yu Mincho", "MS Mincho",
+                 "Hiragino Mincho ProN", "Songti SC", serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+
+/* ------------------------------------------------------------- viewport --- */
+
+.page {
+    /* Owns the space above the status bar, so centering never hides the
+       sheet behind it. */
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    display: grid;
+    place-items: center;
+    /* Safe centering: a spread wider than the window stays centered and
+       crops evenly at both edges, instead of overflowing to the right the
+       way flexbox does. */
+    overflow: hidden;
+}
+
+/* The one or two sheets currently on display. JS sizes this box to the
+   scaled spread size, so it always fits the viewport and centers cleanly;
+   the sheets inside are centered with absolute positioning, which (unlike
+   flex/grid) centers oversized content without clamping the overflow to
+   one side. */
+.spread {
+    position: relative;
+}
+
+.sheets {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--spread-gap);
+    transform-origin: center center;
+    /* The book's cover: a thin board of cover material showing around the
+       pages, with the whole book's shadow on the desk. */
+    padding: var(--cover-pad);
+    background: var(--cover);
+    border-radius: 5px;
+    box-shadow:
+        0 1px 2px rgba(40, 30, 20, 0.35),
+        0 10px 28px rgba(40, 30, 20, 0.30);
+}
+
+/* ------------------------------------------------------- page turn --- */
+
+/* While a leaf is flipping, the row becomes a 3D stage: perspective lets the
+   leaf's rotateY read as depth instead of a flat squash. */
+.sheets.turning {
+    perspective: 2200px;
+}
+
+/* The leaf being turned. It overlays the right-hand sheet slot and rotates
+   about its left edge (the spine). */
+.leaf {
+    position: absolute;
+    transform-style: preserve-3d;
+    transform-origin: left center;
+    z-index: 5;
+    pointer-events: none;
+    will-change: transform;
+}
+
+/* Each side of the leaf. Only the face pointing at the viewer is painted.
+   No overflow/box-shadow here: an overflow clip on a 3D face can disable
+   backface culling in some engines, letting the far side show through. */
+.leaf-face {
+    position: absolute;
+    inset: 0;
+    background: var(--paper);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+}
+
+/* The reverse side is pre-rotated so it faces out once the leaf has turned. */
+.leaf-face.back {
+    transform: rotateY(180deg);
+}
+
+/* Gutter shading on the leaf's spine edge, matching the settled sheets, so
+   the binding shadow does not appear only after the flip. The front face's
+   spine edge is its left; the back face's is its right. */
+.leaf-face::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 8%;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.leaf-face.front::before {
+    left: 0;
+    background: linear-gradient(to right,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+.leaf-face.back::before {
+    right: 0;
+    background: linear-gradient(to left,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+/* Japanese books hinge the leaf on its right edge, so the gutter shading and
+   cast shadow mirror to the opposite side. */
+.leaf.vflip .leaf-face.front::before {
+    left: auto;
+    right: 0;
+    background: linear-gradient(to left,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+.leaf.vflip .leaf-face.back::before {
+    right: auto;
+    left: 0;
+    background: linear-gradient(to right,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+.leaf.vflip .leaf-face::after {
+    background: linear-gradient(to right, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
+.leaf.vflip .leaf-face.back::after {
+    background: linear-gradient(to left, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
+/* A soft shadow the leaf casts as it lifts, drawn on the base underneath. */
+.leaf-face::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(to left, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
+.leaf-face.back::after {
+    background: linear-gradient(to right, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
+/* One page sheet. Fixed size regardless of the window. */
+.sheet {
+    position: relative;
+    width: var(--page-w);
+    height: var(--page-h);
+    padding: var(--margin);
+    flex: none;
+    background: var(--paper);
+    /* The sheet's own paper edge; the book's shadow lives on .sheets. */
+    box-shadow: inset 0 0 0 1px var(--paper-edge);
+}
+
+/* Gutter shading: pages curve into the spine, so each sheet darkens toward
+   its spine edge, like the valley of an open book. Kept narrow and light so
+   it does not double-darken with the centre crease (.spine) or dim the text
+   column that sits against the binding. */
+.sheet::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 8%;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.sheet.spine-left::before {
+    left: 0;
+    background: linear-gradient(to right,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+.sheet.spine-right::before {
+    right: 0;
+    background: linear-gradient(to left,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+/* The stack of pages still under this one, peeking out at the outer edge
+   of the spread - fine paper edges, not a solid block. */
+.sheet.spine-left::after,
+.sheet.spine-right::after {
+    content: "";
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    width: 4px;
+    pointer-events: none;
+    background: repeating-linear-gradient(to right,
+        #f6f1e6 0 1px, #d8cfbc 1px 2px);
+    border-radius: 2px;
+}
+
+.sheet.spine-right::after { left: -4px; }
+.sheet.spine-left::after { right: -4px; }
+
+/* The crease down the middle of an open book. This is the primary spine
+   darkening; the gutter shading on each sheet is deliberately lighter so the
+   two do not stack into a muddy band. */
+.spine {
+    position: absolute;
+    left: 50%;
+    top: var(--cover-pad);
+    bottom: var(--cover-pad);
+    width: 26px;
+    transform: translateX(-50%);
+    pointer-events: none;
+    z-index: 2;
+    background: linear-gradient(to right,
+        transparent 0%,
+        rgba(58, 46, 32, 0.08) 38%,
+        rgba(58, 46, 32, 0.20) 50%,
+        rgba(58, 46, 32, 0.08) 62%,
+        transparent 100%);
+}
+
+/* Printed page number, in the sheet's bottom margin band - on the OUTER
+   edge of a spread, like a real book; centered when a single sheet is
+   shown. */
+.page-number {
+    position: absolute;
+    bottom: calc(var(--margin) * 0.35);
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 13px;
+    color: var(--ink-soft);
+    user-select: none;
+    z-index: 3;
+}
+
+.sheet.spine-left .page-number {
+    left: auto;
+    right: calc(var(--margin) * 0.5);
+    transform: none;
+}
+
+.sheet.spine-right .page-number {
+    left: calc(var(--margin) * 0.5);
+    transform: none;
+}
+
+/* The column container inside a sheet. This is where vertical typesetting
+   happens. */
+.columns {
+    /* vertical-rl: text runs top-to-bottom, columns advance right-to-left. */
+    writing-mode: vertical-rl;
+    /* Latin digits and punctuation rotate 90°; Japanese glyphs stay upright. */
+    text-orientation: mixed;
+
+    height: 100%;
+    width: 100%;
+
+    font-size: var(--font-size);
+    line-height: var(--line-height);
+    letter-spacing: var(--letter-spacing);
+
+    /* Text must not hang over the page edge. */
+    overflow: hidden;
+
+    /* Keep kana and punctuation off the last line of a column. */
+    line-break: strict;
+    hyphens: none;
+}
+
+/* The pager's measurement box: same typesetting as a sheet's text area,
+   parked off-screen so it never paints. */
+.measure {
+    position: fixed;
+    top: 0;
+    left: -100000px;
+    width: calc(var(--page-w) - 2 * var(--margin));
+    height: calc(var(--page-h) - 2 * var(--margin));
+}
+
+/* One column per page. The pager sizes it to the measured page box. */
+.column { margin: 0; }
+
+.para { margin: 0; }
+
+.para + .para { margin-block-start: 0.6em; }
+
+.chapter-heading {
+    font-weight: 700;
+    font-size: 1.15em;
+    letter-spacing: 0.08em;
+    margin-block-end: 0.8em;
+    color: var(--ink);
+}
+
+/* A paragraph split across pages: the continuation has no leading indent. */
+.para.continuation { text-indent: 0; }
+
+/* Horizontal mode: the same markup, normal Western flow. */
+body[data-orientation="horizontal"] .columns {
+    writing-mode: horizontal-tb;
+    text-orientation: initial;
+    line-break: normal;
+}
+
+/* ------------------------------------------------------------- welcome --- */
+
+.welcome {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.1em;
+    padding: 2rem;
+    text-align: center;
+    color: var(--ink-soft);
+    background: transparent;
+}
+
+.welcome[hidden] { display: none; }
+
+.welcome-title {
+    margin: 0;
+    font-size: 2.2em;
+    font-weight: 400;
+    letter-spacing: 0.18em;
+    color: var(--ink);
+}
+
+.welcome-body {
+    margin: 0;
+    font-size: 0.95em;
+    line-height: 2;
+}
+
+.welcome-keys {
+    margin: 0;
+    font-size: 0.8em;
+    color: var(--ink-soft);
+}
+
+.welcome-drop {
+    margin: 0;
+    font-size: 0.8em;
+    color: var(--ink-soft);
+}
+
+/* -------------------------------------------------------------- settings --- */
+
+.settings {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(43, 38, 34, 0.45);
+    z-index: 10;
+}
+
+.settings[hidden] { display: none; }
+
+.settings-card {
+    background: var(--paper);
+    border: 1px solid var(--paper-edge);
+    border-radius: 10px;
+    padding: 1.4em 1.6em;
+    min-width: 22em;
+    box-shadow: 0 8px 30px rgba(30, 25, 15, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 1em;
+}
+
+.settings-title {
+    margin: 0;
+    font-size: 1.1em;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    color: var(--ink);
+}
+
+.settings-presets {
+    display: flex;
+    gap: 0.5em;
+    flex-wrap: wrap;
+}
+
+.settings-presets button {
+    font: inherit;
+    font-size: 0.9em;
+    padding: 0.35em 1em;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.settings-presets button:hover { background: var(--paper-edge); }
+.settings-presets button.active {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+}
+
+.settings-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6em 1.2em;
+}
+
+.settings-fields label {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    font-size: 0.9em;
+    color: var(--ink-soft);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+.settings-fields input {
+    font: inherit;
+    width: 5.5em;
+    padding: 0.25em 0.4em;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: #fff;
+    color: var(--ink);
+}
+
+.settings-note {
+    margin: 0;
+    font-size: 0.8em;
+    color: var(--ink-soft);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+/* --------------------------------------------------------------- drop ---- */
+
+/* The runtime adds .file-drop-target-active to the element marked
+   data-file-drop-target while a file is dragged over the window. */
+.page.file-drop-target-active {
+    outline: 2px dashed var(--ink-soft);
+    outline-offset: -8px;
+    background: #ded7c8;
+}
+
+kbd {
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 0.9em;
+    padding: 0.15em 0.45em;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: #fff;
+    color: var(--ink);
+}
+
+.btn {
+    font: inherit;
+    font-size: 0.95em;
+    padding: 0.5em 1.6em;
+    border: 1px solid var(--ink-soft);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+    align-self: center;
+}
+
+.btn:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+
+.recent {
+    list-style: none;
+    margin: 0.6em 0 0;
+    padding: 0;
+    max-width: 34em;
+    width: 100%;
+}
+
+.recent:empty { display: none; }
+
+.recent li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1em;
+    padding: 0.35em 0.6em;
+    font-size: 0.85em;
+    border-bottom: 1px solid var(--rule);
+    cursor: pointer;
+}
+
+.recent li:hover { background: var(--paper-edge); }
+
+.recent .recent-title { color: var(--ink); }
+.recent .recent-where { color: var(--ink-soft); white-space: nowrap; }
+
+/* -------------------------------------------------------------- status --- */
+
+.status {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 1.2em;
+    padding: 0.35em var(--margin);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 12px;
+    color: var(--ink-soft);
+    background: var(--paper-edge);
+    border-top: 1px solid var(--rule);
+}
+
+.status[hidden] { display: none; }
+
+.status-title {
+    font-family: "Noto Serif JP", serif;
+    font-size: 13px;
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 40%;
+}
+
+.status-pos { margin-right: auto; }
+
+.status-dict { opacity: 0.75; }
+
+.status-enc { display: flex; align-items: center; gap: 0.5em; }
+
+.status-enc select {
+    font: inherit;
+    padding: 0.15em 0.3em;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: #fff;
+    color: var(--ink);
+}
+
+/* --------------------------------------------------------------- toast --- */
+
+.toast {
+    position: absolute;
+    left: 50%;
+    bottom: 3.2em;
+    transform: translateX(-50%);
+    max-width: 80%;
+    padding: 0.6em 1.2em;
+    font-size: 0.85em;
+    background: var(--ink);
+    color: var(--paper);
+    border-radius: 6px;
+    opacity: 0;
+    transition: opacity 180ms ease;
+    pointer-events: none;
+}
+
+.toast[hidden] { display: none; }
+.toast.visible { opacity: 1; }
+
+/* ------------------------------------------------- dictionary popup --- */
+
+/* Click a word: a small paper card appears with headword, reading, source,
+   definitions, and pitch accent when a pitch dictionary is loaded. */
+.dict-popup {
+    user-select: text;
+    position: fixed;
+    z-index: 30;
+    max-width: 380px;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding: 0.7em 0.9em;
+    background: var(--paper);
+    border: 1px solid var(--paper-edge);
+    border-radius: 6px;
+    box-shadow: 0 6px 24px rgba(60, 50, 35, 0.28);
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--ink);
+}
+
+.dict-entry {
+    padding: 0.45em 0;
+    border-bottom: 1px solid var(--rule);
+}
+
+.dict-entry:last-child { border-bottom: none; }
+
+.dict-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6em;
+    flex-wrap: wrap;
+}
+
+.dict-head b {
+    font-family: "Noto Serif JP", serif;
+    font-size: 17px;
+}
+
+.dict-reading { color: var(--ink-soft); }
+
+.dict-source {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--ink-soft);
+    opacity: 0.8;
+}
+
+.dict-def {
+    margin-top: 0.25em;
+    white-space: pre-wrap;
+}
+
+/* Selected text (the dictionary trigger) reads as a highlighter mark. */
+::selection {
+    background: #f3d9a4;
+    color: inherit;
+}
+
+/* Pitch accent badge on the headword line. */
+.dict-pitch {
+    font-size: 11px;
+    padding: 0.1em 0.55em;
+    border-radius: 999px;
+    background: #efe6d2;
+    color: var(--ink-soft);
+    white-space: nowrap;
+}
+
+/* Pitch riding on the kana (jpdb-style): a rule across the top of high
+   moras and across the bottom of low ones, with a gradient segment between
+   neighbours drawing the step. Everything stays on one text line. */
+.dict-pitch-reading {
+    display: inline-flex;
+    align-items: stretch;
+    color: var(--ink);
+    font-size: 15px;
+}
+
+.dict-pitch-reading > span {
+    display: inline-block;
+    background-repeat: no-repeat, no-repeat;
+    padding: 2px 1px;
+}
+
+/* High mora: rule across the top. */
+.dict-pitch-reading .pitch-high {
+    background-image: linear-gradient(var(--pitch-line), var(--pitch-line));
+    background-position: top center;
+    background-size: 100% 2px;
+}
+
+/* Low mora: rule across the bottom. */
+.dict-pitch-reading .pitch-low {
+    background-image: linear-gradient(var(--pitch-line), var(--pitch-line));
+    background-position: bottom center;
+    background-size: 100% 2px;
+}
+
+/* Mora that starts a step: a vertical connector on its left edge joining
+   the previous mora's level to this one's - IN ADDITION to its own rule,
+   never instead of it. */
+.dict-pitch-reading .pitch-high.link-drop {
+    background-image:
+        linear-gradient(var(--pitch-line), var(--pitch-line)),
+        linear-gradient(var(--pitch-line), var(--pitch-line));
+    background-size: 2px 100%, 100% 2px;
+    background-position: left center, top center;
+}
+
+.dict-pitch-reading .pitch-low.link-drop {
+    background-image:
+        linear-gradient(var(--pitch-line), var(--pitch-line)),
+        linear-gradient(var(--pitch-line), var(--pitch-line));
+    background-size: 2px 100%, 100% 2px;
+    background-position: left center, bottom center;
+}
+
+/* Empty tail mora for the 尾高 drop after the word. */
+.dict-pitch-reading .pitch-low.tail { min-width: 6px; }

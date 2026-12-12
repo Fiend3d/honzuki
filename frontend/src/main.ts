@@ -168,6 +168,26 @@ function updateStatus(visiblePages: number): void {
     els.statusDict.textContent = dictNames.length > 0 ? `辞書 ${dictNames.length}` : "";
 }
 
+/** Build one page sheet: the vertical text columns plus the printed page
+ *  number. Shared by the static spread and the page-turn animation. */
+function buildSheet(p: Page): HTMLElement {
+    const sheet = document.createElement("div");
+    sheet.className = "sheet";
+    const columns = document.createElement("div");
+    columns.className = "columns";
+    columns.appendChild(buildPageElement(p, headings));
+    sheet.appendChild(columns);
+
+    // Printed page number, like a real book: in the sheet's bottom margin
+    // band, on the outer edge of a spread (centered when a single sheet is
+    // shown - the CSS moves it).
+    const num = document.createElement("div");
+    num.className = "page-number";
+    num.textContent = String(p.number);
+    sheet.appendChild(num);
+    return sheet;
+}
+
 /**
  * Render the current spread: one or two fixed-size sheets, scaled down (never
  * up) so they fit the window. Cheap - safe to call on every resize.
@@ -189,27 +209,7 @@ function renderSpread(): void {
         ? [pages[1], pages[0]]
         : pages;
 
-    const sheets = ordered.map((p) => {
-        const sheet = document.createElement("div");
-        sheet.className = "sheet";
-        // Which edge of this sheet is the spine. The left sheet of a spread
-        // has its spine on the right, and vice versa; a single sheet has no
-        // spine and keeps its page number centered.
-        const columns = document.createElement("div");
-        columns.className = "columns";
-        columns.appendChild(buildPageElement(p, headings));
-        sheet.appendChild(columns);
-
-        // Printed page number, like a real book: in the sheet's bottom
-        // margin band, on the outer edge of a spread (centered when a single
-        // sheet is shown - the CSS moves it).
-        const num = document.createElement("div");
-        num.className = "page-number";
-        num.textContent = String(p.number);
-        sheet.appendChild(num);
-
-        return sheet;
-    });
+    const sheets = ordered.map((p) => buildSheet(p));
     if (ordered.length === 2) {
         sheets[0].classList.add("spine-right");
         sheets[1].classList.add("spine-left");
@@ -397,11 +397,19 @@ function errorMessage(err: unknown): string {
 
 // ------------------------------------------------------------ navigation ---
 
+// In two-page mode the book turns in pairs, so the visible spread always
+// starts at an even page index; that also keeps the final spread a pair
+// instead of a lone last sheet.
+function isSpread(): boolean { return spreadCount() === 2; }
+function alignSpread(index: number): number {
+    return isSpread() ? index - (index % 2) : index;
+}
+
 function goTo(index: number): void {
     if (!laidOut) return;
     closeDictPopup();
     clearSelection();
-    const clamped = Math.max(0, Math.min(laidOut.pages.length - 1, index));
+    const clamped = alignSpread(Math.max(0, Math.min(laidOut.pages.length - 1, index)));
     if (clamped === current) return;
     current = clamped;
     renderSpread();
@@ -409,12 +417,149 @@ function goTo(index: number): void {
 }
 
 /** Right-to-left flow: the next page is to the left. In a spread, a turn
- *  moves a whole spread - two pages - like flipping a real book page. */
-function nextPage(): void { goTo(current + spreadCount()); }
-function prevPage(): void { goTo(current - spreadCount()); }
+ *  flips a whole leaf - two pages - like a real book; in single-page mode
+ *  there is no leaf to flip, so it steps instantly. */
+function nextPage(): void {
+    if (isSpread()) turnTo(current + 2);
+    else goTo(current + 1);
+}
+function prevPage(): void {
+    if (isSpread()) turnTo(current - 2);
+    else goTo(current - 1);
+}
+
+// ----------------------------------------------------------- page turn ---
+
+// The in-flight flip animation, so a rapid second turn can cancel the first
+// instead of stacking two leaves on screen.
+let turnAnim: Animation | null = null;
+
+// Order a spread's pages for display: vertical books read right-to-left, so
+// the later page sits on the left. DOM order is left-to-right.
+function orderSpread(pages: Page[]): Page[] {
+    return settings.orientation === "vertical" && pages.length === 2
+        ? [pages[1], pages[0]]
+        : pages;
+}
+
+/**
+ * Turn to a new page index with a 3D page-flip. The right-hand leaf lifts and
+ * rotates about the spine: its front is the page being turned, its back is
+ * the page that lands on the far side. The base layer holds the pages that
+ * stay put (the old left page, and the new right page being revealed), so the
+ * flip uncovers and covers exactly the right sheets.
+ */
+function turnTo(next: number): void {
+    if (!laidOut || !book) return;
+    const clamped = alignSpread(Math.max(0, Math.min(laidOut.pages.length - 1, next)));
+    if (clamped === current) return;
+    closeDictPopup();
+    clearSelection();
+
+    // A new turn cancels any flip still in flight; it settles instantly.
+    if (turnAnim) { turnAnim.cancel(); turnAnim = null; }
+
+    const forward = clamped > current;
+    const oldCount = Math.min(spreadCount(), laidOut.pages.length - current);
+    const newCount = Math.min(spreadCount(), laidOut.pages.length - clamped);
+    const oldOrdered = orderSpread(laidOut.pages.slice(current, current + Math.max(1, oldCount)));
+    const newOrdered = orderSpread(laidOut.pages.slice(clamped, clamped + Math.max(1, newCount)));
+
+    const right = (a: Page[]) => a[a.length - 1];
+    const left = (a: Page[]) => a[0];
+
+    // The leaf is always the RIGHT sheet, hinged at the spine on its left
+    // edge: front = old right, back = new left. The base keeps the old left
+    // and the new right. Direction only changes the rotation: a Western book
+    // sweeps the leaf over the top toward the reader (-180deg); a Japanese
+    // book sweeps it away (+180deg) so the motion reads right-to-left.
+    const vertical = settings.orientation === "vertical";
+    const baseLeft = oldOrdered.length === 2 ? left(oldOrdered) : null;
+    const baseRight = right(newOrdered);
+    const leafFront = right(oldOrdered);
+    const leafBack = left(newOrdered);
+    const leafIndex = baseLeft ? 1 : 0;
+    const origin = "left center";
+    const land = vertical ? 180 : -180;
+
+    const row = document.createElement("div");
+    row.className = "sheets turning";
+    const baseLeftEl = baseLeft ? buildSheet(baseLeft) : null;
+    if (baseLeftEl) {
+        baseLeftEl.classList.add("spine-right");
+        row.appendChild(baseLeftEl);
+    }
+    const baseRightEl = buildSheet(baseRight);
+    baseRightEl.classList.add("spine-left");
+    row.appendChild(baseRightEl);
+    // The centre crease is present for the whole turn, so it does not pop in
+    // only when the flip settles.
+    const crease = document.createElement("div");
+    crease.className = "spine";
+    row.appendChild(crease);
+
+    // The leaf overlays its sheet slot of the base row.
+    const leaf = document.createElement("div");
+    leaf.className = "leaf";
+    leaf.style.left = `${COVER_PAD + leafIndex * settings.pageWidth}px`;
+    leaf.style.top = `${COVER_PAD}px`;
+    leaf.style.width = `${settings.pageWidth}px`;
+    leaf.style.height = `${settings.pageHeight}px`;
+    leaf.style.transformOrigin = origin;
+
+    const front = document.createElement("div");
+    front.className = "leaf-face front";
+    front.appendChild(buildSheet(leafFront));
+    const back = document.createElement("div");
+    back.className = "leaf-face back";
+    back.appendChild(buildSheet(leafBack));
+    leaf.append(front, back);
+    row.appendChild(leaf);
+
+    els.spread.replaceChildren(row);
+
+    // Fit exactly as renderSpread does, so the turn lands without a jump.
+    const avail = availArea();
+    const shown = baseLeft ? 2 : 1;
+    const neededW = shown * settings.pageWidth + 2 * COVER_PAD;
+    const neededH = settings.pageHeight + 2 * COVER_PAD;
+    const scale = Math.min(
+        1,
+        (avail.w - 2 * DESK_PAD) / neededW,
+        (avail.h - 2 * DESK_PAD) / neededH,
+    );
+    els.spread.style.width = `${Math.round(neededW * scale)}px`;
+    els.spread.style.height = `${Math.round(neededH * scale)}px`;
+    row.style.transform = `translate(-50%, -50%) scale(${scale})`;
+
+    // Flip about the spine: forward starts flat and ends landed; backward
+    // starts landed and ends flat.
+    const from = forward ? 0 : land;
+    const to = forward ? land : 0;
+    // Set the starting pose inline so the first painted frame is already in
+    // place (no flash of the un-rotated leaf).
+    leaf.style.transform = `rotateY(${from}deg)`;
+    turnAnim = leaf.animate(
+        [{ transform: `rotateY(${from}deg)` }, { transform: `rotateY(${to}deg)` }],
+        { duration: 460, easing: "cubic-bezier(0.3, 0.1, 0.25, 1)", fill: "forwards" },
+    );
+    turnAnim.onfinish = () => {
+        turnAnim = null;
+        current = clamped;
+        renderSpread();
+        schedulePositionSave();
+    };
+    // If the animation is cancelled mid-flight, settle on the target anyway.
+    turnAnim.oncancel = () => {
+        current = clamped;
+        renderSpread();
+        schedulePositionSave();
+    };
+}
 
 function firstPage(): void { goTo(0); }
 function lastPage(): void { if (laidOut) goTo(laidOut.pages.length - 1); }
+// (goTo aligns to the spread start, so the last spread stays a pair.)
 
 // -------------------------------------------------------------- settings ---
 

@@ -316,6 +316,18 @@ export function layoutBook(
         onProgress?.(globalOffset, totalChars);
     }
 
+    // A real book's leaves come in pairs, so an open spread is always two
+    // pages. If the text ends on an odd page, add a blank page so the last
+    // spread is a proper pair instead of a lone sheet on the desk.
+    if (pages.length % 2 === 1) {
+        pages.push({
+            startOffset: globalOffset,
+            endOffset: globalOffset,
+            number: pages.length + 1,
+            slices: [],
+        });
+    }
+
     // Leave the container empty; the pager renders pages from here.
     host.container.replaceChildren();
 
