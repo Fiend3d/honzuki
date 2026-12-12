@@ -193,6 +193,9 @@ function buildSheet(p: Page): HTMLElement {
  * up) so they fit the window. Cheap - safe to call on every resize.
  */
 function renderSpread(): void {
+    // A resize can fire mid-turn: land the flip so the drawn spread matches
+    // `current` instead of leaving a dangling leaf and a stale target.
+    settleTurn();
     if (!laidOut || !book) {
         els.spread.replaceChildren();
         return;
@@ -261,6 +264,8 @@ function showBook(): void {
 /** Close the book and return to the start screen, keeping the read position. */
 function closeBook(): void {
     if (!book) return;
+    // Land any in-flight flip so the saved position is the settled page.
+    settleTurn();
     closeDictPopup();
     clearSelection();
     const path = book.path;
@@ -334,6 +339,9 @@ async function openBook(next: Book, resumeAt?: number): Promise<void> {
  */
 async function relayout(restore: boolean, resumeAt?: number, force = false): Promise<void> {
     if (!book) return;
+    // Settle any flip first: it holds a stale `current` the new layout must
+    // not inherit.
+    settleTurn();
     closeDictPopup();
     clearSelection();
 
@@ -407,6 +415,9 @@ function alignSpread(index: number): number {
 
 function goTo(index: number): void {
     if (!laidOut) return;
+    // Land any in-flight flip on its target before reading `current`, so a
+    // jump (Home/End) is not overridden by the turn that was mid-air.
+    settleTurn();
     closeDictPopup();
     clearSelection();
     const clamped = alignSpread(Math.max(0, Math.min(laidOut.pages.length - 1, index)));
@@ -418,21 +429,42 @@ function goTo(index: number): void {
 
 /** Right-to-left flow: the next page is to the left. In a spread, a turn
  *  flips a whole leaf - two pages - like a real book; in single-page mode
- *  there is no leaf to flip, so it steps instantly. */
+ *  there is no leaf to flip, so it steps instantly. Turns chain from the
+ *  in-flight target, so a rapid second press advances instead of being eaten. */
 function nextPage(): void {
-    if (isSpread()) turnTo(current + 2);
+    if (isSpread()) turnTo(targetIndex() + 2);
     else goTo(current + 1);
 }
 function prevPage(): void {
-    if (isSpread()) turnTo(current - 2);
+    if (isSpread()) turnTo(targetIndex() - 2);
     else goTo(current - 1);
 }
 
 // ----------------------------------------------------------- page turn ---
 
 // The in-flight flip animation, so a rapid second turn can cancel the first
-// instead of stacking two leaves on screen.
+// instead of stacking two leaves on screen. `turnTarget` is the page it is
+// heading to, which is what a rapid second press turns from.
 let turnAnim: Animation | null = null;
+let turnTarget: number | null = null;
+
+/** Where a turn in flight is heading; the settled page when none is. */
+function targetIndex(): number { return turnTarget ?? current; }
+
+/** Stop an in-flight flip and land on the spread it was heading to. The
+ *  handlers are released before cancelling: cancel() fires oncancel
+ *  asynchronously, and a stale oncancel would otherwise clobber whatever turn
+ *  starts next. */
+function settleTurn(): void {
+    if (!turnAnim) return;
+    const anim = turnAnim;
+    turnAnim = null;
+    anim.onfinish = null;
+    anim.oncancel = null;
+    anim.cancel();
+    if (turnTarget !== null) current = turnTarget;
+    turnTarget = null;
+}
 
 // Order a spread's pages for display: vertical books read right-to-left, so
 // the later page sits on the left. DOM order is left-to-right.
@@ -443,21 +475,24 @@ function orderSpread(pages: Page[]): Page[] {
 }
 
 /**
- * Turn to a new page index with a 3D page-flip. The right-hand leaf lifts and
- * rotates about the spine: its front is the page being turned, its back is
- * the page that lands on the far side. The base layer holds the pages that
- * stay put (the old left page, and the new right page being revealed), so the
- * flip uncovers and covers exactly the right sheets.
+ * Turn to a new page index with a 3D page-flip. The leaf lifts and rotates
+ * about the spine: its front is the page being turned, its back is the page
+ * that lands on the far side. The base layer holds the pages that stay put
+ * (the revealed page on the far side, and the un-turned page on the near
+ * side), so the flip uncovers and covers exactly the right sheets.
  */
 function turnTo(next: number): void {
     if (!laidOut || !book) return;
+
+    // Settle any flip still in flight first, so its handlers cannot fire later
+    // and clobber this turn. `next` was computed from the in-flight target, so
+    // chained turns keep advancing.
+    settleTurn();
+
     const clamped = alignSpread(Math.max(0, Math.min(laidOut.pages.length - 1, next)));
     if (clamped === current) return;
     closeDictPopup();
     clearSelection();
-
-    // A new turn cancels any flip still in flight; it settles instantly.
-    if (turnAnim) { turnAnim.cancel(); turnAnim = null; }
 
     const forward = clamped > current;
     const oldCount = Math.min(spreadCount(), laidOut.pages.length - current);
@@ -469,10 +504,12 @@ function turnTo(next: number): void {
     const left = (a: Page[]) => a[0];
 
     // A Western book turns its RIGHT leaf about the spine on the leaf's left
-    // edge. A Japanese book is the mirror: its LEFT leaf is hinged at the
-    // spine on the leaf's RIGHT edge. Both sweep toward the reader (-180deg)
-    // so the turning leaf always covers its sheet at the start (no page peek
-    // out underneath).
+    // edge; a Japanese book is the mirror, turning its LEFT leaf hinged at the
+    // spine on the leaf's RIGHT edge. In both cases the free edge must lift
+    // TOWARD the reader as it sweeps over, so the sense of the rotation follows
+    // the hinge: a left hinge sweeps -180deg, a right hinge +180deg. Turning
+    // the other way drives the free edge down behind the desk and the leaf
+    // pops instead of lifting.
     const vertical = settings.orientation === "vertical";
 
     let baseLeft: Page | null;
@@ -481,14 +518,16 @@ function turnTo(next: number): void {
     let leafBack: Page;
     let leafIndex: number;
     let origin: string;
-    const land = -180;
+    const land = vertical ? 180 : -180;
 
     if (!vertical) {
-        baseLeft = oldOrdered.length === 2 ? left(oldOrdered) : null;
-        baseRight = right(newOrdered);
-        leafFront = right(oldOrdered);
-        leafBack = left(newOrdered);
-        leafIndex = baseLeft ? 1 : 0;
+        // The leaf rides the right sheet, hinged on its left edge. Forward
+        // turns the old right page; backward turns the new right page back.
+        baseLeft = forward ? left(oldOrdered) : left(newOrdered);
+        baseRight = forward ? right(newOrdered) : right(oldOrdered);
+        leafFront = forward ? right(oldOrdered) : right(newOrdered);
+        leafBack = forward ? left(newOrdered) : left(oldOrdered);
+        leafIndex = 1;
         origin = "left center";
     } else {
         // Mirror: the leaf rides the left sheet, hinged on its right edge.
@@ -524,14 +563,23 @@ function turnTo(next: number): void {
     leaf.style.width = `${settings.pageWidth}px`;
     leaf.style.height = `${settings.pageHeight}px`;
     leaf.style.transformOrigin = origin;
-    if (vertical) leaf.classList.add("vflip");
+
+    // Stamp the leaf's two pages with the same spine styling they will wear
+    // once settled, so the page number and gutter/edge shading do not jump
+    // when the flip hands the browser a plain sheet. The front page always
+    // sits on the hinge side (spine-left when hinged left, spine-right when
+    // hinged right); the back page is its mirror.
+    const frontSheet = buildSheet(leafFront);
+    frontSheet.classList.add(vertical ? "spine-right" : "spine-left");
+    const backSheet = buildSheet(leafBack);
+    backSheet.classList.add(vertical ? "spine-left" : "spine-right");
 
     const front = document.createElement("div");
     front.className = "leaf-face front";
-    front.appendChild(buildSheet(leafFront));
+    front.appendChild(frontSheet);
     const back = document.createElement("div");
     back.className = "leaf-face back";
-    back.appendChild(buildSheet(leafBack));
+    back.appendChild(backSheet);
     leaf.append(front, back);
     row.appendChild(leaf);
 
@@ -558,18 +606,22 @@ function turnTo(next: number): void {
     // Set the starting pose inline so the first painted frame is already in
     // place (no flash of the un-rotated leaf).
     leaf.style.transform = `rotateY(${from}deg)`;
+    turnTarget = clamped;
     turnAnim = leaf.animate(
         [{ transform: `rotateY(${from}deg)` }, { transform: `rotateY(${to}deg)` }],
         { duration: 460, easing: "cubic-bezier(0.3, 0.1, 0.25, 1)", fill: "forwards" },
     );
     turnAnim.onfinish = () => {
         turnAnim = null;
+        turnTarget = null;
         current = clamped;
         renderSpread();
         schedulePositionSave();
     };
     // If the animation is cancelled mid-flight, settle on the target anyway.
     turnAnim.oncancel = () => {
+        turnAnim = null;
+        turnTarget = null;
         current = clamped;
         renderSpread();
         schedulePositionSave();
@@ -824,26 +876,30 @@ function moraClusters(kana: string): string[] | null {
 // line, and each mora carries a line segment as a background - high moras
 // get a rule across the TOP of the glyph, low moras across the BOTTOM, and
 // the gradient between two moras renders the drop. No extra height.
-// 0 = 平板 (flat high, no drop); N = drop after mora N;
-// N = mora count = 尾高 (first mora low, drop after the word).
+// In Tokyo Japanese the first mora is low unless the accent sits on it:
+// 0 = 平板 (rise after the first mora, no drop); 1 = 頭高 (only the first
+// mora high); N = drop after mora N; N = mora count = 尾高 (drop on the
+// following particle, shown as a low tail).
 function pitchSpans(reading: string, pitchPos: number): { high: boolean; text: string }[] | null {
     const clusters = moraClusters(reading);
     if (!clusters) return null;
 
     const morae = clusters.length;
     const pos = Math.min(Math.max(pitchPos, 0), morae);
+
     const spans: { high: boolean; text: string }[] = [];
 
     clusters.forEach((cluster, i) => {
         let high: boolean;
-        if (pos === 0) high = true;                    // heiban: flat high
-        else if (pos === morae) high = i !== 0;        // odaka: first mora low
-        else high = i < pos;                           // ataka / nakadaka
+        if (pos === 0) high = i !== 0;                 // heiban: low first, then high
+        else if (pos === 1) high = i === 0;            // atamadaka: only the first mora high
+        else high = i >= 1 && i < pos;                 // rise after the first mora, drop after mora `pos`
         spans.push({ high, text: cluster });
     });
 
-    // A drop after the last mora (尾高) shows as a short low tail.
-    if (pos === morae) spans.push({ high: false, text: "" });
+    // A drop after the last mora (尾高) shows as a short low tail. A
+    // single-mora word has no such tail: its accent is atamadaka.
+    if (pos === morae && morae > 1) spans.push({ high: false, text: "" });
     return spans;
 }
 

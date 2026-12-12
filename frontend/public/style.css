@@ -112,8 +112,17 @@ body {
     perspective: 2200px;
 }
 
-/* The leaf being turned. It overlays the right-hand sheet slot and rotates
-   about its left edge (the spine). */
+/* Lift the centre crease above the turning leaf. The settled spread paints
+   the crease over its pages, so the flipping page must wear it too - otherwise
+   the half the leaf rests on is bare until the flip settles, and the crease
+   pops in. */
+.sheets.turning .spine {
+    z-index: 6;
+}
+
+/* The leaf being turned. It overlays one sheet slot and rotates about the
+   spine edge it is hinged on (left for a Western book, right for a Japanese
+   one); the hinge is set inline per turn. */
 .leaf {
     position: absolute;
     transform-style: preserve-3d;
@@ -139,67 +148,11 @@ body {
     transform: rotateY(180deg);
 }
 
-/* Gutter shading on the leaf's spine edge, matching the settled sheets, so
-   the binding shadow does not appear only after the flip. The front face's
-   spine edge is its left; the back face's is its right. */
-.leaf-face::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 8%;
-    pointer-events: none;
-    z-index: 1;
-}
-
-.leaf-face.front::before {
-    left: 0;
-    background: linear-gradient(to right,
-        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
-}
-
-.leaf-face.back::before {
-    right: 0;
-    background: linear-gradient(to left,
-        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
-}
-
-/* Japanese books hinge the leaf on its right edge, so the gutter shading and
-   cast shadow mirror to the opposite side. */
-.leaf.vflip .leaf-face.front::before {
-    left: auto;
-    right: 0;
-    background: linear-gradient(to left,
-        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
-}
-
-.leaf.vflip .leaf-face.back::before {
-    right: auto;
-    left: 0;
-    background: linear-gradient(to right,
-        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
-}
-
-.leaf.vflip .leaf-face::after {
-    background: linear-gradient(to right, rgba(58, 46, 32, 0.16), transparent 30%);
-}
-
-.leaf.vflip .leaf-face.back::after {
-    background: linear-gradient(to left, rgba(58, 46, 32, 0.16), transparent 30%);
-}
-
-/* A soft shadow the leaf casts as it lifts, drawn on the base underneath. */
-.leaf-face::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: linear-gradient(to left, rgba(58, 46, 32, 0.16), transparent 30%);
-}
-
-.leaf-face.back::after {
-    background: linear-gradient(to right, rgba(58, 46, 32, 0.16), transparent 30%);
-}
+/* The leaf's two pages carry the real sheet styling (`.sheet.spine-left` /
+   `.sheet.spine-right`), so their gutter shading, printed page number and
+   paper-edge stack are already identical to the sheets they settle into. No
+   face-local shadows here: anything painted only on the moving face would
+   visibly pop the instant the flip hands over to a settled sheet. */
 
 /* One page sheet. Fixed size regardless of the window. */
 .sheet {
