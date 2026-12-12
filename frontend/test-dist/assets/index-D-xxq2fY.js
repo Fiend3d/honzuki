@@ -965,7 +965,6 @@ async function refreshRecent() {
 	}
 }
 async function openBook(next, resumeAt) {
-	console.log("[dbg] openBook enter", typeof next, Object.keys(next ?? {}).join(","), next?.paragraphs?.length);
 	book = next;
 	headings = headingMap(next);
 	laidOut = null;
@@ -976,9 +975,7 @@ async function openBook(next, resumeAt) {
 		const [saved, found] = await PositionFor(next.path);
 		if (found && saved && saved.charOffset > 0) at = saved.charOffset;
 	} catch {}
-	console.log("[dbg] openBook relayout start");
 	await relayout(false, at, true);
-	console.log("[dbg] openBook relayout done", laidOut?.pages.length);
 	if (at > 0) toast(`${at} 字目から再開`);
 }
 /**
@@ -998,9 +995,7 @@ async function relayout(restore, resumeAt, force = false) {
 	layoutKey = key;
 	const at = resumeAt ?? (restore ? laidOut?.pages[current]?.startOffset ?? 0 : 0);
 	const t0 = performance.now();
-	console.log("[dbg] relayout layoutBook");
 	laidOut = layoutBook(book, host);
-	console.log("[dbg] relayout pages", laidOut.pages.length);
 	const layoutMs = Math.round(performance.now() - t0);
 	Report(`layout: ${laidOut.pages.length} pages in ${layoutMs} ms`).catch(() => {});
 	if (laidOut.pages.length === 0) {
@@ -1016,9 +1011,7 @@ async function relayout(restore, resumeAt, force = false) {
 }
 async function openPath(path) {
 	try {
-		console.log("[dbg] openPath load", path);
 		const next = await Load(path);
-		console.log("[dbg] openPath loaded", !!next);
 		if (!next) return;
 		await openBook(next);
 	} catch (err) {
@@ -1095,13 +1088,28 @@ function turnTo(next) {
 	const right = (a) => a[a.length - 1];
 	const left = (a) => a[0];
 	const vertical = settings.orientation === "vertical";
-	const baseLeft = oldOrdered.length === 2 ? left(oldOrdered) : null;
-	const baseRight = right(newOrdered);
-	const leafFront = right(oldOrdered);
-	const leafBack = left(newOrdered);
-	const leafIndex = baseLeft ? 1 : 0;
-	const origin = "left center";
-	const land = vertical ? 180 : -180;
+	let baseLeft;
+	let baseRight;
+	let leafFront;
+	let leafBack;
+	let leafIndex;
+	let origin;
+	const land = -180;
+	if (!vertical) {
+		baseLeft = oldOrdered.length === 2 ? left(oldOrdered) : null;
+		baseRight = right(newOrdered);
+		leafFront = right(oldOrdered);
+		leafBack = left(newOrdered);
+		leafIndex = baseLeft ? 1 : 0;
+		origin = "left center";
+	} else {
+		baseLeft = forward ? left(newOrdered) : left(oldOrdered);
+		baseRight = forward ? right(oldOrdered) : right(newOrdered);
+		leafFront = forward ? left(oldOrdered) : left(newOrdered);
+		leafBack = forward ? right(newOrdered) : right(oldOrdered);
+		leafIndex = 0;
+		origin = "right center";
+	}
 	const row = document.createElement("div");
 	row.className = "sheets turning";
 	const baseLeftEl = baseLeft ? buildSheet(baseLeft) : null;
@@ -1122,6 +1130,7 @@ function turnTo(next) {
 	leaf.style.width = `${settings.pageWidth}px`;
 	leaf.style.height = `${settings.pageHeight}px`;
 	leaf.style.transformOrigin = origin;
+	if (vertical) leaf.classList.add("vflip");
 	const front = document.createElement("div");
 	front.className = "leaf-face front";
 	front.appendChild(buildSheet(leafFront));

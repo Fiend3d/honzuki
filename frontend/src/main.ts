@@ -468,19 +468,37 @@ function turnTo(next: number): void {
     const right = (a: Page[]) => a[a.length - 1];
     const left = (a: Page[]) => a[0];
 
-    // The leaf is always the RIGHT sheet, hinged at the spine on its left
-    // edge: front = old right, back = new left. The base keeps the old left
-    // and the new right. Direction only changes the rotation: a Western book
-    // sweeps the leaf over the top toward the reader (-180deg); a Japanese
-    // book sweeps it away (+180deg) so the motion reads right-to-left.
+    // A Western book turns its RIGHT leaf about the spine on the leaf's left
+    // edge. A Japanese book is the mirror: its LEFT leaf is hinged at the
+    // spine on the leaf's RIGHT edge. Both sweep toward the reader (-180deg)
+    // so the turning leaf always covers its sheet at the start (no page peek
+    // out underneath).
     const vertical = settings.orientation === "vertical";
-    const baseLeft = oldOrdered.length === 2 ? left(oldOrdered) : null;
-    const baseRight = right(newOrdered);
-    const leafFront = right(oldOrdered);
-    const leafBack = left(newOrdered);
-    const leafIndex = baseLeft ? 1 : 0;
-    const origin = "left center";
-    const land = vertical ? 180 : -180;
+
+    let baseLeft: Page | null;
+    let baseRight: Page;
+    let leafFront: Page;
+    let leafBack: Page;
+    let leafIndex: number;
+    let origin: string;
+    const land = -180;
+
+    if (!vertical) {
+        baseLeft = oldOrdered.length === 2 ? left(oldOrdered) : null;
+        baseRight = right(newOrdered);
+        leafFront = right(oldOrdered);
+        leafBack = left(newOrdered);
+        leafIndex = baseLeft ? 1 : 0;
+        origin = "left center";
+    } else {
+        // Mirror: the leaf rides the left sheet, hinged on its right edge.
+        baseLeft = forward ? left(newOrdered) : left(oldOrdered);
+        baseRight = forward ? right(oldOrdered) : right(newOrdered);
+        leafFront = forward ? left(oldOrdered) : left(newOrdered);
+        leafBack = forward ? right(newOrdered) : right(oldOrdered);
+        leafIndex = 0;
+        origin = "right center";
+    }
 
     const row = document.createElement("div");
     row.className = "sheets turning";
@@ -506,6 +524,7 @@ function turnTo(next: number): void {
     leaf.style.width = `${settings.pageWidth}px`;
     leaf.style.height = `${settings.pageHeight}px`;
     leaf.style.transformOrigin = origin;
+    if (vertical) leaf.classList.add("vflip");
 
     const front = document.createElement("div");
     front.className = "leaf-face front";

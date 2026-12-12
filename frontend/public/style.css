@@ -164,6 +164,30 @@ body {
         rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
 }
 
+/* Japanese books hinge the leaf on its right edge, so the gutter shading and
+   cast shadow mirror to the opposite side. */
+.leaf.vflip .leaf-face.front::before {
+    left: auto;
+    right: 0;
+    background: linear-gradient(to left,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+.leaf.vflip .leaf-face.back::before {
+    right: auto;
+    left: 0;
+    background: linear-gradient(to right,
+        rgba(74, 60, 42, 0.13), rgba(74, 60, 42, 0.04) 55%, transparent);
+}
+
+.leaf.vflip .leaf-face::after {
+    background: linear-gradient(to right, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
+.leaf.vflip .leaf-face.back::after {
+    background: linear-gradient(to left, rgba(58, 46, 32, 0.16), transparent 30%);
+}
+
 /* A soft shadow the leaf casts as it lifts, drawn on the base underneath. */
 .leaf-face::after {
     content: "";
